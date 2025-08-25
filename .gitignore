@@ -1,3 +1,44 @@
-node_modules
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+
+# Build outputs
+dist/
+build/
+.cache/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Env files (secrets stay local)
 .env
+.env.*
+!.env.example   # allow safe example env file
+
+# Logs
+*.log
+logs/
+*.pid
+*.seed
+*.pid.lock
+
+# OS / Editor junk
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local databases / storage
+*.sqlite
+*.db
+*.realm
+*.rdb
+*.bak
+
+# Misc
+*.tgz
