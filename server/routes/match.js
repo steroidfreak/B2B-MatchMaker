@@ -206,6 +206,43 @@ async function explainRecommendationsNL(subject, candidateObjs, topK) {
     return resp.output_text || '';
 }
 
+// Stream tokens directly to the response while also returning the final text
+async function explainRecommendationsNLStream(res, subject, candidateObjs, topK) {
+    const subjectLine = companyLine(subject);
+    const lines = candidateObjs.map(companyLine).join('\n');
+
+    const guidance =
+        `Write clearly to a business user.\n` +
+        `- List the TOP ${topK} matches by name.\n` +
+        `- For each, 1–2 sentences explaining the complementarity (be specific: services, fit, value).\n` +
+        `- Keep it concise and professional. Avoid generic fluff.\n`;
+
+    logStart('OpenAI->explain-stream', { topK, cand_used: candidateObjs.length, subject: subject.name });
+
+    const stream = await client.responses.stream({
+        model: 'gpt-5',
+        instructions: `You are a B2B matchmaking assistant. Produce a concise, helpful explanation in natural language.`,
+        input:
+            `Subject:\n${subjectLine}\n\n` +
+            `Candidate details (format: "- _id | name | industry | [services] | description"):\n${lines}\n\n` +
+            `${guidance}Return only the prose explanation, no JSON.`
+    });
+
+    let text = '';
+    for await (const event of stream) {
+        if (event.type === 'response.output_text.delta') {
+            res.write(event.delta);
+            text += event.delta;
+        } else if (event.type === 'response.error') {
+            console.warn('[explain-stream] stream error:', event.error);
+        }
+    }
+
+    // Ensure final response is consumed
+    await stream.finalResponse().catch(() => {});
+    return text;
+}
+
 /* ------------------------------ Routes --------------------------------- */
 
 // GET /api/companies → for dropdown/testing
@@ -219,10 +256,10 @@ router.get('/companies', async (req, res) => {
     }
 });
 
-// POST /api/find-partners  body: { companyId?: string, industry?: string, topK?: number }
+// POST /api/find-partners  body: { companyId?: string, industry?: string, topK?: number, stream?: boolean }
 router.post('/find-partners', async (req, res) => {
     try {
-        const { companyId, industry, topK = 5 } = req.body;
+        const { companyId, industry, topK = 5, stream = false } = req.body;
 
         if (!hasOpenAI) {
             return res.status(400).json({ success: false, error: 'Missing OPENAI_API_KEY for gpt-5.' });
@@ -264,9 +301,24 @@ router.post('/find-partners', async (req, res) => {
         const finalPool = shortlistedObjs.length > 0 ? shortlistedObjs : pruned.slice(0, topK);
 
         // Stage 2: Ask GPT-5 to produce natural-language explanation (no JSON)
-        const text = await explainRecommendationsNL(subject, finalPool.slice(0, Math.max(topK * 2, topK + 3)), topK);
-
-        return res.json({ success: true, text });
+        if (stream) {
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            const text = await explainRecommendationsNLStream(
+                res,
+                subject,
+                finalPool.slice(0, Math.max(topK * 2, topK + 3)),
+                topK
+            );
+            res.end();
+            return;
+        } else {
+            const text = await explainRecommendationsNL(
+                subject,
+                finalPool.slice(0, Math.max(topK * 2, topK + 3)),
+                topK
+            );
+            return res.json({ success: true, text });
+        }
     } catch (err) {
         console.error('gpt-5 flow failed:', err?.response?.data || err?.message || err);
         return res.status(502).json({
