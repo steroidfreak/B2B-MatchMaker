@@ -232,6 +232,8 @@ async function explainRecommendationsNLStream(res, subject, candidateObjs, topK)
     for await (const event of stream) {
         if (event.type === 'response.output_text.delta') {
             res.write(event.delta);
+            // Flush chunk immediately for better streaming behavior
+            if (typeof res.flush === 'function') res.flush();
             text += event.delta;
         } else if (event.type === 'response.error') {
             console.warn('[explain-stream] stream error:', event.error);
@@ -303,7 +305,11 @@ router.post('/find-partners', async (req, res) => {
         // Stage 2: Ask GPT-5 to produce natural-language explanation (no JSON)
         if (stream) {
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-            const text = await explainRecommendationsNLStream(
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('Transfer-Encoding', 'chunked');
+            if (typeof res.flushHeaders === 'function') res.flushHeaders();
+            await explainRecommendationsNLStream(
                 res,
                 subject,
                 finalPool.slice(0, Math.max(topK * 2, topK + 3)),
